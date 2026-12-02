@@ -1,0 +1,261 @@
+name: Mobile QA (automation suite)
+
+# Runs the mobile QA suite in mobile/automation against an ISOLATED copy of the
+# backend (docker compose project "dharini-e2e", fixed OTP 123456, throw-away
+# secrets). Never demo / staging / production data - and no login to those is
+# needed: the suite tests the COMMIT (backend code + APK), not the hosted site.
+#
+# What starts it, and which code is tested:
+#   pull_request (mobile/**, backend/**)  backend = the PR's code, APK = current
+#                                         staging app      API gate + SMOKE ~25 min
+#   push to staging (a merged PR)         backend = the new staging commit
+#                                         API gate (verifies what will be deployed)
+#   release staging-v* (Mobile CI done)   APK = THAT release, backend = the same
+#                                         tag                 API gate + SMOKE
+#   nightly                               APK = staging-latest, backend = the same
+#                                         tag      API + full REGRESSION ~3-4 h
+#                                         + isolated field specs + load test
+#   manual (workflow_dispatch)            pick: smoke | regression | api-only
+# Every run's summary lists which KNOWN BUG tests now PASS = bugs the developers
+# fixed (scripts/ci-known-bugs-summary.sh).
+#
+# Gate vs. known bugs: tests named "KNOWN BUG Fxx" assert the CORRECT
+# behaviour and stay red until the bug is fixed .
+# They are excluded from the gate so the gate means "nothing NEW broke"; a
+# separate non-blocking step runs only them - when one turns green, the bug is
+# fixed and bugs.mjs / COVERAGE.md must be updated.
+
+on:
+  pull_request:
+    paths:
+      - "mobile/**"
+      - "backend/**"
+      - ".github/workflows/mobile-qa.yml"
+  # a merged PR on staging: check the exact commit that is about to be deployed
+  push:
+    branches: [staging]
+    paths:
+      - "mobile/**"
+      - "backend/**"
+  # Mobile CI publishes the staging APK as a pre-release "staging-v<version>"
+  # (and a copy "staging-latest" - skipped below to avoid testing it twice)
+  release:
+    types: [published, prereleased]
+  schedule:
+    - cron: "30 20 * * *" # 02:00 IST nightly
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "What to run"
+        type: choice
+        options: [smoke, regression, api-only]
+        default: smoke
+
+concurrency:
+  # a newer push to the same PR cancels the older, still-running check
+  group: mobile-qa-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NODE_VERSION: "22" # wdio.conf.js uses process.loadEnvFile (Node >= 21.7)
+  TEST_OTP: "123456" # fixed code of the LOCAL test backend only (ALLOW_FIXED_OTP)
+  # the seeded user the login tests sign in with (mobile/automation/e2e-backend/seed.mjs);
+  # on a developer's Mac this comes from the git-ignored mobile/automation/.env
+  TEST_EMAIL: "e2e-collector@example.com"
+  E2E_API: "http://127.0.0.1:4100"
+  # BACKEND_REF (set per job below) = which backend code the test backend is built
+  # from; it MUST match the APK under test. "checkout" = this run's own backend/,
+  # otherwise a tag or commit (scripts/ci-start-backend.sh).
+
+defaults:
+  run:
+    working-directory: mobile/automation
+
+jobs:
+  # ---------------------------------------------------------------- API layer
+  # Fast (minutes), no emulator: security, role permissions, server date rules.
+  api:
+    name: API tests (security, permissions, dates)
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'staging-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      BACKEND_REF: ${{ github.event_name == 'release' && github.event.release.tag_name || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'staging-latest' || 'checkout') }}
+      BACKEND_REMOTE: ${{ vars.QA_APK_REPO && format('https://github.com/{0}.git', vars.QA_APK_REPO) || 'origin' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: mobile/automation/package-lock.json
+      - run: npm ci
+      - name: Start the isolated test backend and seed it
+        run: bash scripts/ci-start-backend.sh
+      - name: API gate (known bugs excluded)
+        run: |
+          node --test --test-concurrency=1 --test-reporter=spec \
+            --test-skip-pattern="KNOWN BUG" "test/api/**/*.api.mjs" 2>&1 | tee api-gate.log
+          exit ${PIPESTATUS[0]}
+      - name: Known bugs (non-blocking - a pass here means the bug is fixed)
+        continue-on-error: true
+        run: |
+          node --test --test-concurrency=1 --test-reporter=spec \
+            --test-name-pattern="KNOWN BUG" "test/api/**/*.api.mjs" 2>&1 | tee api-known-bugs.log
+          exit ${PIPESTATUS[0]}
+      - name: Which known bugs are fixed? (run summary)
+        if: always()
+        run: bash scripts/ci-known-bugs-summary.sh api-known-bugs.log "API tests - known bugs" >> "$GITHUB_STEP_SUMMARY"
+      - name: Backend log on failure
+        if: failure()
+        run: docker logs dharini-e2e-backend --tail 300 > backend.log 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: api-results
+          path: |
+            mobile/automation/api-*.log
+            mobile/automation/backend.log
+          if-no-files-found: ignore
+
+  # ------------------------------------------------------- phone (Appium) tests
+  e2e-android:
+    name: Phone tests (${{ (github.event_name == 'pull_request' || github.event_name == 'release') && 'smoke' || (github.event_name == 'schedule' && 'regression' || inputs.suite) }})
+    needs: api
+    if: github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.suite != 'api-only')
+    runs-on: ubuntu-latest # Linux runners have KVM - the emulator needs it
+    timeout-minutes: 330 # nightly regression is long; GitHub's max is 360
+    env:
+      SUITE: ${{ (github.event_name == 'pull_request' || github.event_name == 'release') && 'smoke' || (github.event_name == 'schedule' && 'regression' || inputs.suite) }}
+      GH_TOKEN: ${{ github.token }}
+      # Forks have no releases of their own: set the repository VARIABLE QA_APK_REPO
+      # (e.g. dsih-artpark/dharini) in the fork to take the staging APK and the
+      # release tags from the team's repository. Empty = this repository.
+      QA_APK_REPO: ${{ vars.QA_APK_REPO }}
+      BACKEND_REMOTE: ${{ vars.QA_APK_REPO && format('https://github.com/{0}.git', vars.QA_APK_REPO) || 'origin' }}
+      # the APK and the backend must come from the same code (see header)
+      APK_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || 'staging-latest' }}
+      BACKEND_REF: ${{ github.event_name == 'release' && github.event.release.tag_name || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'staging-latest' || 'checkout') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: mobile/automation/package-lock.json
+      - run: npm ci
+
+      # The APK under test is a STAGING release published by mobile-ci.yml - the
+      # one that triggered this run (release event), otherwise "staging-latest" -
+      # with its server address switched to the local test backend (10.0.2.2:4100)
+      # and re-signed.
+      # TODO(confirm): a PR that changes mobile/ code is NOT built here - the
+      # phone tests then check the PR's backend/ against the current staging
+      # app. To test the PR's own app, add a Flutter debug build step (see
+      # mobile-ci.yml for the Flutter setup) and pass its APK to make-e2e-apk.sh.
+      - name: Get the staging APK and point it at the test backend
+        run: |
+          mkdir -p apps
+          gh release download "$APK_TAG" --repo "${QA_APK_REPO:-$GITHUB_REPOSITORY}" \
+            --pattern 'dharini-staging.apk' --dir /tmp/apk --clobber
+          bash scripts/make-e2e-apk.sh /tmp/apk/dharini-staging.apk apps/dharini-staging-e2e.apk http://10.0.2.2:4100/
+
+      - name: Start the isolated test backend and seed it
+        run: bash scripts/ci-start-backend.sh
+
+      - name: Install Appium and the UiAutomator2 driver
+        run: |
+          # Pinned to the versions the suite was built and run with locally. An
+          # unpinned driver install picks the newest driver, which requires a newer
+          # Appium than "appium@2" (first CI run, 2 Dec: uiautomator2 needs ^4.0.0).
+          npm install -g appium@4.0.0
+          appium driver install uiautomator2@9.2.2
+          nohup appium --address 127.0.0.1 --port 4723 --log-timestamp > ci-appium.log 2>&1 &
+
+      - name: Enable KVM (hardware acceleration for the emulator)
+        working-directory: .
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # API 34 (Android 14) here; the local suite was built on API 37. Running
+      # a second Android version in CI is itself compatibility coverage.
+      - name: Run the phone tests on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          ram-size: 4096M
+          disk-size: 6000M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          working-directory: mobile/automation
+          script: bash scripts/ci-run-e2e.sh "$SUITE"
+
+      # Nightly only: the specs that restart the backend or move the clock,
+      # one by one, and the informational known-bug run.
+      - name: Isolated field specs + known bugs (nightly, non-blocking)
+        if: env.SUITE == 'regression'
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          ram-size: 4096M
+          disk-size: 6000M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          working-directory: mobile/automation
+          script: bash scripts/ci-run-e2e.sh isolated; bash scripts/ci-run-e2e.sh known-bugs
+
+      - name: Which phone known bugs are fixed? (run summary, nightly)
+        if: always() && env.SUITE == 'regression'
+        run: bash scripts/ci-known-bugs-summary.sh ci-logs/known-bugs.log "Phone tests - known bugs" >> "$GITHUB_STEP_SUMMARY"
+      - name: Backend log
+        if: always()
+        run: docker logs dharini-e2e-backend --tail 500 > ci-logs/backend.log 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phone-results-${{ env.SUITE }}
+          path: |
+            mobile/automation/screenshots/
+            mobile/automation/ci-logs/
+            mobile/automation/ci-appium.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # ------------------------------------------------------------- server load
+  # Not a gate: the result depends on the runner's CPU/disk, and F68 (40+
+  # simultaneous submits fail) is a known bug. Watch the numbers over time.
+  load:
+    name: Server load (non-blocking)
+    needs: api
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.suite == 'regression')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    env:
+      BACKEND_REF: staging-latest
+      BACKEND_REMOTE: ${{ vars.QA_APK_REPO && format('https://github.com/{0}.git', vars.QA_APK_REPO) || 'origin' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: mobile/automation/package-lock.json
+      - run: npm ci
+      - name: Start the isolated test backend and seed it
+        run: bash scripts/ci-start-backend.sh
+      - name: Load test
+        run: npm run test:load 2>&1 | tee load.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: load-results
+          path: mobile/automation/load.log
+          if-no-files-found: ignore

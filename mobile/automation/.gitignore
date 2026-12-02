@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+
+# Test credentials and local config - never commit
+.env
+
+# Test run output
+reports/
+screenshots/
+allure-results/
+*.log
+
+# The APK under test is large and changes often - keep it out of git
+apps/*.apk
+explore-output/
+apps/*.bak
+apps/*.idsig
+
+# local database backups (large, test data only)
+e2e-backend/backups/
+e2e-backend/docker-compose.session-expiry.yml
+e2e-backend/docker-compose.bad-network.yml
+e2e-backend/docker-compose.new-build.yml
+new-build-results/
+suite-results/
+demo-readonly.log
