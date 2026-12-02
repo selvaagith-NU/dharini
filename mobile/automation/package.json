@@ -1,0 +1,40 @@
+{
+  "name": "dharini-mobile-automation",
+  "version": "1.0.0",
+  "description": "Appium + WebdriverIO + Mocha automation suite for the Dharini Flutter mobile app (Android)",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "wdio run ./wdio.conf.js",
+    "test:login": "wdio run ./wdio.conf.js --spec ./test/specs/login-*.e2e.js",
+    "test:sites": "wdio run ./wdio.conf.js --spec ./test/specs/sites-*.e2e.js",
+    "test:visits": "wdio run ./wdio.conf.js --spec ./test/specs/visit-*.e2e.js",
+    "test:frequency": "wdio run ./wdio.conf.js --spec ./test/specs/visit-frequency.e2e.js",
+    "test:profile": "wdio run ./wdio.conf.js --spec ./test/specs/profile.e2e.js",
+    "test:team": "wdio run ./wdio.conf.js --spec ./test/specs/team.e2e.js",
+    "test:offline": "wdio run ./wdio.conf.js --spec ./test/specs/offline.e2e.js",
+    "test:csv": "APP_PATH=./apps/dharini-staging-e2e-debuggable.apk wdio run ./wdio.conf.js --spec ./test/specs/visit-download.e2e.js",
+    "backend:tidy": "node e2e-backend/tidy-visits.mjs",
+    "report:bugs": "node docs/build-bug-report.mjs",
+    "report:status": "node docs/build-status-report.mjs",
+    "test:smoke": "wdio run ./wdio.conf.js --spec ./test/specs/login-screen.e2e.js --spec ./test/specs/login-email.e2e.js",
+    "test:one": "wdio run ./wdio.conf.js --spec",
+    "backend:up": "cd e2e-backend && docker compose up -d && docker compose ps",
+    "backend:seed": "node e2e-backend/seed.mjs",
+    "backend:down": "cd e2e-backend && docker compose stop",
+    "demo:assisted": "bash scripts/demo-assisted.sh",
+    "demo:check": "bash scripts/demo-preflight.sh",
+    "test:clean": "node e2e-backend/clean-test-data.mjs",
+    "test:clean:apply": "node e2e-backend/clean-test-data.mjs --apply",
+    "test:load": "node --test --test-reporter=spec test/load/load.test.mjs",
+    "test:api": "node --test --test-concurrency=1 --test-reporter=spec \"test/api/**/*.api.mjs\""
+  },
+  "license": "ISC",
+  "devDependencies": {
+    "@wdio/cli": "^10.2.0",
+    "@wdio/local-runner": "^10.2.0",
+    "@wdio/mocha-framework": "^10.2.0",
+    "@wdio/spec-reporter": "^10.2.0",
+    "webdriverio": "^10.2.0"
+  }
+}

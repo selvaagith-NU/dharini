@@ -1,0 +1,71 @@
+# Isolated backend for mobile automation tests.
+#
+# - Separate Docker project ("dharini-e2e"): its own containers, network and
+#   database volume. It never touches your normal dev stack.
+# - Different host ports so it can run next to the dev stack:
+#     Postgres 55432, Redis 56379, API 4100.
+# - Built from this repo's backend source, with ALLOW_FIXED_OTP=true so every
+#   login code is 123456 and no email/SMS is sent.
+#
+# Only for a throwaway test database. NEVER point real users or data at it.
+name: dharini-e2e
+
+services:
+  postgres:
+    image: postgis/postgis:16-3.4-alpine
+    container_name: dharini-e2e-postgres
+    environment:
+      POSTGRES_DB: ${DB_DATABASE}
+      POSTGRES_USER: ${DB_USERNAME}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - e2e_postgres_data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:55432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME} -d ${DB_DATABASE}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:alpine
+    container_name: dharini-e2e-redis
+    ports:
+      - "127.0.0.1:56379:6379"
+
+  backend:
+    build:
+      # Which backend code to test against. It MUST match the code the APK was
+      # built from, or the app and API disagree (e.g. one collector vs many).
+      # Default: this checkout's backend/. To test another branch:
+      #   git worktree add ../dharini-e2e-src origin/<branch>   (from repo root)
+      #   BACKEND_SRC=../../../../dharini-e2e-src/backend docker compose up -d --build
+      context: ${BACKEND_SRC:-../../../backend}
+    container_name: dharini-e2e-backend
+    env_file:
+      - .env
+    ports:
+      # The Android emulator reaches the host's localhost as 10.0.2.2, so the
+      # app uses http://10.0.2.2:4100/
+      - "127.0.0.1:4100:4000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "require('http').get('http://127.0.0.1:4000/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)}).on('error', () => process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 300s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+volumes:
+  e2e_postgres_data:
