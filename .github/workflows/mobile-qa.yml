@@ -59,6 +59,9 @@ concurrency:
 env:
   NODE_VERSION: "22" # wdio.conf.js uses process.loadEnvFile (Node >= 21.7)
   TEST_OTP: "123456" # fixed code of the LOCAL test backend only (ALLOW_FIXED_OTP)
+  # the seeded user the login tests sign in with (mobile/automation/e2e-backend/seed.mjs);
+  # on a developer's Mac this comes from the git-ignored mobile/automation/.env
+  TEST_EMAIL: "e2e-collector@example.com"
   E2E_API: "http://127.0.0.1:4100"
   # BACKEND_REF (set per job below) = which backend code the test backend is built
   # from; it MUST match the APK under test. "checkout" = this run's own backend/,
