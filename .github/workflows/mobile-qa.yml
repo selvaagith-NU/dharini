@@ -162,8 +162,11 @@ jobs:
 
       - name: Install Appium and the UiAutomator2 driver
         run: |
-          npm install -g appium@2
-          appium driver install uiautomator2
+          # Pinned to the versions the suite was built and run with locally. An
+          # unpinned driver install picks the newest driver, which requires a newer
+          # Appium than "appium@2" (first CI run, 2 Dec: uiautomator2 needs ^4.0.0).
+          npm install -g appium@4.0.0
+          appium driver install uiautomator2@9.2.2
           nohup appium --address 127.0.0.1 --port 4723 --log-timestamp > ci-appium.log 2>&1 &
 
       - name: Enable KVM (hardware acceleration for the emulator)
