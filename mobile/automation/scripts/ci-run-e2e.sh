@@ -19,6 +19,14 @@ set -uo pipefail
 
 SUITE="${1:-smoke}"
 mkdir -p screenshots ci-logs
+# Render fewer pixels: the CI emulator draws everything in software. 720x1600 at 280 dpi is 411 dp wide, exactly like the
+# 1080x2400 / 420 dpi pixel_6, so the app lays out the same but costs less than half the drawing work.
+adb wait-for-device >/dev/null 2>&1 || true
+adb shell wm size 720x1600 >/dev/null 2>&1 || true
+adb shell wm density 280 >/dev/null 2>&1 || true
+echo "screen: $(adb shell wm size 2>/dev/null | tr '\r\n' '  ') $(adb shell wm density 2>/dev/null | tr '\r\n' '  ')"
+# the phone's own log after the run (why did the driver crash?), whatever the result
+trap 'adb logcat -d -t 40000 > ci-logs/logcat.txt 2>&1 || true; adb shell dumpsys window 2>/dev/null | grep -iE "mCurrentFocus|mFocusedApp" > ci-logs/window-focus.txt || true' EXIT
 NOT_KNOWN=(--mochaOpts.grep "KNOWN BUG" --mochaOpts.invert)
 
 # Specs that cannot share the run with others:
