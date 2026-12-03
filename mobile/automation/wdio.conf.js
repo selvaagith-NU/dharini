@@ -82,7 +82,7 @@ export const config = {
   // On CI only: a spec file that fails is run once more with a FRESH session (a driver crash on a slow emulator
   // must not fail every later test). Locally nothing is retried, so a real failure is never hidden.
   specFileRetries: process.env.CI ? 1 : 0,
-  specFileRetriesDelay: 15,
+  specFileRetriesDelay: 70, // seconds: longer than the login limiter's one-minute window
 
   // Before the run, in the isolated test database only:
   // 1. delete test sites ("Auto ...") older than KEEP_HOURS (default 6) with
