@@ -27,6 +27,18 @@ adb shell wm density 280 >/dev/null 2>&1 || true
 echo "screen: $(adb shell wm size 2>/dev/null | tr '\r\n' '  ') $(adb shell wm density 2>/dev/null | tr '\r\n' '  ')"
 # the phone's own log after the run (why did the driver crash?), whatever the result
 trap 'adb logcat -d -t 40000 > ci-logs/logcat.txt 2>&1 || true; adb shell dumpsys window 2>/dev/null | grep -iE "mCurrentFocus|mFocusedApp" > ci-logs/window-focus.txt || true' EXIT
+# The runner has 4 cores for the emulator AND the test backend AND Appium. Run 8 showed a load of 17-25 and Android's
+# "isn't responding" dialog in two shards (every spec then failed on the Login screen). So: (1) wait until the machine has
+# calmed down after the boot, (2) write who uses the CPU every minute to ci-logs/cpu.txt (uploaded with the logs).
+(while true; do { date +%T; uptime; ps -eo pcpu,rss,comm --sort=-pcpu | head -8; echo; } >> ci-logs/cpu.txt 2>/dev/null; sleep 60; done) &
+CPU_LOG_PID=$!
+trap 'kill $CPU_LOG_PID 2>/dev/null; adb logcat -d -t 40000 > ci-logs/logcat.txt 2>&1 || true; adb shell dumpsys window 2>/dev/null | grep -iE "mCurrentFocus|mFocusedApp" > ci-logs/window-focus.txt || true' EXIT
+for i in $(seq 1 24); do
+  load=$(awk '{print int($1)}' /proc/loadavg 2>/dev/null || echo 0)
+  [ "$load" -le 5 ] && break
+  echo "[ci] machine busy (load $load) - waiting 10 s before the first test ($i/24)"; sleep 10
+done
+echo "[ci] load at start: $(cat /proc/loadavg 2>/dev/null)"; ps -eo pcpu,rss,comm --sort=-pcpu 2>/dev/null | head -8
 NOT_KNOWN=(--mochaOpts.grep "KNOWN BUG" --mochaOpts.invert)
 
 # Specs that cannot share the run with others:

@@ -3,6 +3,7 @@ import OtpPage from '../pageobjects/otp.page.js';
 import ProjectSelectPage from '../pageobjects/project-select.page.js';
 import WelcomePage from '../pageobjects/welcome.page.js';
 import HomePage from '../pageobjects/home.page.js';
+import { APP_ID } from '../support/app.js';
 
 // Logs a user in by email and brings the app to the Home screen.
 //
@@ -26,6 +27,14 @@ export async function loginAs({ email, otp, projectCode }) {
   // every spec and retries a failed spec at once, so it can hit the limit: the code screen then never appears. Wait out the
   // one-minute window and ask again (up to 3 tries) instead of failing the whole spec.
   for (let attempt = 1; attempt <= 3; attempt++) {
+    // A failed earlier attempt (or a previous spec) can leave the app on another screen (code screen, error, blank): start the
+    // app again so the Login screen is really there before typing.
+    const onLogin = await LoginPage.emailTab.waitForDisplayed({ timeout: 8000 }).then(() => true, () => false);
+    if (!onLogin) {
+      console.log('[login] the Login screen is not showing - restarting the app');
+      await driver.terminateApp(APP_ID).catch(() => {});
+      await driver.activateApp(APP_ID);
+    }
     await LoginPage.requestOtpWithEmail(email);
     const shown = await OtpPage.heading.waitForDisplayed({ timeout: 12000 }).then(() => true, () => false);
     if (shown) break;
