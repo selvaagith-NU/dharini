@@ -118,15 +118,43 @@ jobs:
             mobile/automation/backend.log
           if-no-files-found: ignore
 
+  # ------------------------------------------------------------ shard planning
+  # The nightly regression is split into SHARDS that run at the same time, each on its own runner, emulator and
+  # test backend (one long job hit GitHub's 6-hour limit on 2 Dec). Smoke and PR runs stay a single job.
+  #   regression -> shards 1..4 (a quarter of the specs each) + "isolated" (specs that restart the backend or
+  #                 move the clock, then the informational known-bug run)
+  #   anything else -> shard 0 = the whole suite in one job, as before
+  plan:
+    name: Plan the phone shards
+    if: github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.suite != 'api-only')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: .
+    outputs:
+      shards: ${{ steps.p.outputs.shards }}
+    steps:
+      - id: p
+        run: |
+          SUITE="${{ (github.event_name == 'pull_request' || github.event_name == 'release') && 'smoke' || (github.event_name == 'schedule' && 'regression' || inputs.suite) }}"
+          if [ "$SUITE" = "regression" ]; then echo 'shards=["1","2","3","4","isolated"]' >> "$GITHUB_OUTPUT"
+          else echo 'shards=["0"]' >> "$GITHUB_OUTPUT"; fi
+
   # ------------------------------------------------------- phone (Appium) tests
   e2e-android:
-    name: Phone tests (${{ (github.event_name == 'pull_request' || github.event_name == 'release') && 'smoke' || (github.event_name == 'schedule' && 'regression' || inputs.suite) }})
-    needs: api
+    name: Phone tests (${{ (github.event_name == 'pull_request' || github.event_name == 'release') && 'smoke' || (github.event_name == 'schedule' && 'regression' || inputs.suite) }}) - shard ${{ matrix.shard }}
+    needs: [api, plan]
+    strategy:
+      fail-fast: false # one red shard must not hide the results of the others
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     if: github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.suite != 'api-only')
     runs-on: ubuntu-latest # Linux runners have KVM - the emulator needs it
-    timeout-minutes: 330 # nightly regression is long; GitHub's max is 360
+    timeout-minutes: 180 # one shard (a quarter of the regression) - was 330 for the whole suite in one job
     env:
       SUITE: ${{ (github.event_name == 'pull_request' || github.event_name == 'release') && 'smoke' || (github.event_name == 'schedule' && 'regression' || inputs.suite) }}
+      SHARD: ${{ matrix.shard }}
       GH_TOKEN: ${{ github.token }}
       # Forks have no releases of their own: set the repository VARIABLE QA_APK_REPO
       # (e.g. dsih-artpark/dharini) in the fork to take the staging APK and the
@@ -181,7 +209,9 @@ jobs:
 
       # API 34 (Android 14) here; the local suite was built on API 37. Running
       # a second Android version in CI is itself compatibility coverage.
+      # shard "0" = the whole suite (smoke / PR); "1".."4" = a quarter of the regression; "isolated" = next step
       - name: Run the phone tests on an emulator
+        if: env.SHARD != 'isolated'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -192,12 +222,12 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
           working-directory: mobile/automation
-          script: bash scripts/ci-run-e2e.sh "$SUITE"
+          script: bash scripts/ci-run-e2e.sh "$( [ "$SHARD" = 0 ] && echo "$SUITE" || echo "regression:$SHARD/4" )"
 
       # Nightly only: the specs that restart the backend or move the clock,
       # one by one, and the informational known-bug run.
       - name: Isolated field specs + known bugs (nightly, non-blocking)
-        if: env.SUITE == 'regression'
+        if: env.SHARD == 'isolated'
         continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -212,7 +242,7 @@ jobs:
           script: bash scripts/ci-run-e2e.sh isolated; bash scripts/ci-run-e2e.sh known-bugs
 
       - name: Which phone known bugs are fixed? (run summary, nightly)
-        if: always() && env.SUITE == 'regression'
+        if: always() && env.SHARD == 'isolated'
         run: bash scripts/ci-known-bugs-summary.sh ci-logs/known-bugs.log "Phone tests - known bugs" >> "$GITHUB_STEP_SUMMARY"
       - name: Backend log
         if: always()
@@ -220,7 +250,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: phone-results-${{ env.SUITE }}
+          name: phone-results-${{ env.SUITE }}-shard-${{ env.SHARD }}
           path: |
             mobile/automation/screenshots/
             mobile/automation/ci-logs/
