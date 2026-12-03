@@ -217,6 +217,9 @@ jobs:
           api-level: 34
           arch: x86_64
           target: google_apis
+          # a normal modern phone screen (1080x2400, like the local test emulator). Without a profile the action builds a
+          # tiny default device and long forms (Update Site, Submit Visit...) cannot be scrolled to: 4 of 5 failures on 3 Dec.
+          profile: pixel_6
           ram-size: 4096M
           disk-size: 6000M
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
@@ -234,6 +237,9 @@ jobs:
           api-level: 34
           arch: x86_64
           target: google_apis
+          # a normal modern phone screen (1080x2400, like the local test emulator). Without a profile the action builds a
+          # tiny default device and long forms (Update Site, Submit Visit...) cannot be scrolled to: 4 of 5 failures on 3 Dec.
+          profile: pixel_6
           ram-size: 4096M
           disk-size: 6000M
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
