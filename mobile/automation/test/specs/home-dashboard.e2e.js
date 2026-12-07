@@ -82,6 +82,15 @@ async function homeNumbers(period) {
     await dragToTop(await byDesc('Your Visits'), 0.1);
     raw = await screenTextNow();
   }
+  // On a tall screen (CI, 1080x2400) the page can end up scrolled down, so the "Your Visits" heading sits under the
+  // app bar (3 Dec, run #9: "mine" read as empty although the numbers were on screen). Drag the page down until it shows.
+  const mineVisible = (t) => t.includes('Your Visits') && /\d/.test(sectionOf(t, 'Your Visits', "Team's Visits") ?? '');
+  for (let i = 0; i < 4 && !mineVisible(raw); i++) {
+    const { width, height } = await driver.getWindowSize();
+    await driver.execute('mobile: dragGesture', { startX: Math.round(width * 0.03), startY: Math.round(height * 0.35), endX: Math.round(width * 0.03), endY: Math.round(height * 0.7), speed: 1500 });
+    await browser.pause(800);
+    raw = await screenTextNow();
+  }
   const mine = sectionOf(raw, 'Your Visits', "Team's Visits");
   const team = sectionOf(raw, "Team's Visits");
   // "Your Visits" has two cards SIDE BY SIDE: the screen lists both numbers

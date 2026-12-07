@@ -40,16 +40,42 @@ function tapWait() {
   return false;
 }
 
+// Android's own services (package manager, window manager, input...). On 3 Dec 2026 (CI run #9) the emulator
+// lost ALL of them ("cmd: Can't find service: package") and never came back: every later spec failed in seconds.
+// `service check` answers "Service X: found" / "not found" without needing those services itself.
+function systemServicesAlive() {
+  try {
+    return ['package', 'window', 'input'].every((s) => { const r = shell('service', 'check', s); return /: found/.test(r) && !/not found/.test(r); });
+  } catch { return false; }
+}
+
+function waitForBoot(start, maxWaitMs, log) {
+  while (Date.now() - start < maxWaitMs) {
+    let booted = '';
+    try { booted = shell('getprop', 'sys.boot_completed'); } catch { /* adb not ready */ }
+    if (booted === '1') return true;
+    log('waiting for Android to finish booting…');
+    sleep(5000);
+  }
+  return false;
+}
+
 export function checkDevice({ maxWaitMs = 240000 } = {}) {
   const start = Date.now();
   const log = (s) => console.log(`[device] ${s}`);
   // 1. booted
-  while (Date.now() - start < maxWaitMs) {
-    let booted = '';
-    try { booted = shell('getprop', 'sys.boot_completed'); } catch { /* adb not ready */ }
-    if (booted === '1') break;
-    log('waiting for Android to finish booting…');
-    sleep(5000);
+  waitForBoot(start, maxWaitMs, log);
+  // 1b. Android's services alive? If not, ONE reboot (the only way back), so the spec starts on a healthy phone
+  if (!systemServicesAlive()) {
+    log("Android's system services are gone (package / window / input) - rebooting the emulator");
+    try { execFileSync('adb', ['-s', serial, 'reboot'], { timeout: 30000 }); } catch { /* adb may already be half dead */ }
+    sleep(25000);
+    try { execFileSync('adb', ['-s', serial, 'wait-for-device'], { timeout: 180000 }); } catch { /* checked below */ }
+    if (!waitForBoot(Date.now(), 240000, log) || !systemServicesAlive()) {
+      throw new Error("EMULATOR DEAD: Android's system services did not come back after a reboot");
+    }
+    sleep(30000); // the first minute after a boot is slow
+    log('emulator rebooted and healthy again');
   }
   // 2. known state
   try { shell('cmd', 'connectivity', 'airplane-mode', 'disable'); } catch { /* ignore */ }

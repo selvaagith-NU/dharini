@@ -93,8 +93,16 @@ describe('Team', () => {
       await TeamPage.tickMember('E2E Multi');
       await expect($('android=new UiSelector().descriptionContains("1 Selected")')).toBeExisting({ wait: 5000 });
       // ✕ on the "1 Selected" bar cancels (icons are not separate elements)
+      const selectedBars = async () => (await $$('android=new UiSelector().descriptionContains("Selected")')).length;
       await TeamPage.tapSelectionBar('close');
-      expect((await $$('android=new UiSelector().descriptionContains("Selected")')).length).toBe(0);
+      // on the slower CI emulator the bar needs longer to go (3 Dec, run #9: still there after 0.8 s, twice): wait for it,
+      // and if the first tap did not register, tap the ✕ once more
+      await browser.waitUntil(async () => (await selectedBars()) === 0, { timeout: 6000, interval: 500 }).catch(() => {});
+      if ((await selectedBars()) > 0) {
+        await TeamPage.tapSelectionBar('close');
+        await browser.waitUntil(async () => (await selectedBars()) === 0, { timeout: 6000, interval: 500 }).catch(() => {});
+      }
+      expect(await selectedBars()).toBe(0);
     });
 
     // team.dart: the delete button only clears the selection - no server call.
