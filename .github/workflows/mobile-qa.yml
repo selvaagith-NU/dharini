@@ -251,7 +251,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
           working-directory: mobile/automation
-          script: bash scripts/ci-run-e2e.sh isolated; bash scripts/ci-run-e2e.sh known-bugs
+          script: bash scripts/ci-run-e2e.sh isolated; timeout 40m bash scripts/ci-run-e2e.sh known-bugs
 
       - name: Which phone known bugs are fixed? (run summary, nightly)
         if: always() && env.SHARD == 'isolated'

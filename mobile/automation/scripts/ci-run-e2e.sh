@@ -47,9 +47,9 @@ NOT_KNOWN=(--mochaOpts.grep "KNOWN BUG" --mochaOpts.invert)
 #   field-clock           moves the phone clock
 #   field-upgrade         needs the OLD APK (apps/*.apk.bak) - not in CI yet
 #   visit-download        needs the debuggable APK (scripts/make-debuggable-apk.sh)
-ISOLATED=(field-session-expiry field-slow-network field-clock)
+ISOLATED=(field-session-expiry field-slow-network field-clock field-interruptions field-sync-interrupted field-location)  # last three: they switch GPS off, kill the app and drop the network; on 3 Dec the emulator lost its package service right after them
 #   flow-collect          needs a visit plan from the web suite (qa-handoff/flow-plan.json) - local only
-NOT_IN_CI=(field-upgrade visit-download flow-collect)
+NOT_IN_CI=(field-upgrade visit-download flow-collect demo-readonly)  # demo-readonly logs in to the REAL demo app: never in CI
 
 exclude_args=()
 for s in "${ISOLATED[@]}" "${NOT_IN_CI[@]}"; do exclude_args+=(--exclude "./test/specs/$s.e2e.js"); done

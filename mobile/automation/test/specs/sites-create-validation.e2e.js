@@ -186,21 +186,21 @@ describe('Create Site - validation and edge cases', () => {
   // red until the app is fixed; do not "fix" them by changing the expectation.
   // Each run uses NEW names, so the server's duplicate-name rule is not hit.
 
-  it('a 2-character site name is rejected', async () => {
+  it('KNOWN BUG F1: a 2-character site name is rejected', async () => {
     await CreateSitePage.fillRequired({ name: twoCharName() });
     await CreateSitePage.submit();
     await expectStillOnForm();
     await expectMessage('Name must be at least 3 characters');
   });
 
-  it('a site name with special characters is rejected', async () => {
+  it('KNOWN BUG F1: a site name with special characters is rejected', async () => {
     await CreateSitePage.fillRequired({ name: `Site @#$% ${rand(100000)}` });
     await CreateSitePage.submit();
     await expectStillOnForm();
     await expectMessage('Name can only contain letters, numbers, and spaces');
   });
 
-  it('a name of only spaces is rejected', async () => {
+  it('KNOWN BUG F1: a name of only spaces is rejected', async () => {
     await CreateSitePage.fillRequired({ name: spacesName() });
     await CreateSitePage.submit();
     await expectStillOnForm();
@@ -246,7 +246,7 @@ describe('Create Site - validation and edge cases', () => {
   // KNOWN BUG (found 2026-11-25): the app treats the refusal like "no
   // internet": it saves the site OFFLINE on the phone, shows success, and keeps
   // retrying the upload in the background - the site never reaches the server.
-  it('a DUPLICATE site name is refused with a clear message (not saved offline)', async () => {
+  it('KNOWN BUG F8: a DUPLICATE site name is refused with a clear message (not saved offline)', async () => {
     const name = unique('Dup');
     await CreateSitePage.fillRequired({ name });
     await CreateSitePage.submit();
@@ -261,7 +261,7 @@ describe('Create Site - validation and edge cases', () => {
   });
 
   // ---------- EDGE: Android system Back ----------
-  it("Android's system Back on the form returns to the Sites list (does not close the app)", async () => {
+  it("KNOWN BUG F9: Android's system Back on the form returns to the Sites list (does not close the app)", async () => {
     await CreateSitePage.setSiteName(unique('SysBack'));
     await driver.back(); // closes the keyboard if it is open
     if (await CreateSitePage.title.isDisplayed().catch(() => false)) await driver.back();
