@@ -21,6 +21,8 @@ SUITE="${1:-smoke}"
 mkdir -p screenshots ci-logs
 # Render fewer pixels: the CI emulator draws everything in software. 720x1600 at 280 dpi is 411 dp wide, exactly like the
 # 1080x2400 / 420 dpi pixel_6, so the app lays out the same but costs less than half the drawing work.
+# Exported: the health check before every spec (test/support/device-health.mjs) puts the screen back to THIS size.
+export NORMAL_WM_SIZE=720x1600 NORMAL_WM_DENSITY=280
 adb wait-for-device >/dev/null 2>&1 || true
 adb shell wm size 720x1600 >/dev/null 2>&1 || true
 adb shell wm density 280 >/dev/null 2>&1 || true
@@ -83,6 +85,8 @@ case "$SUITE" in
     status=${PIPESTATUS[0]}
     ;;
   isolated)
+    # never share the phone with a test run that is still going (e.g. a known-bugs run stopped by its time limit)
+    pkill -f "wdio run" 2>/dev/null && { echo "[ci] stopped a leftover wdio run"; sleep 10; }
     for s in "${ISOLATED[@]}"; do
       npx wdio run ./wdio.conf.js --spec "./test/specs/$s.e2e.js" "${NOT_KNOWN[@]}" 2>&1 | tee "ci-logs/$s.log"
       [ "${PIPESTATUS[0]}" = 0 ] || status=1
@@ -90,8 +94,13 @@ case "$SUITE" in
     ;;
   known-bugs)
     # informational: a test passing here means the bug is fixed
-    npx wdio run ./wdio.conf.js "${exclude_args[@]}" --mochaOpts.grep "KNOWN BUG" 2>&1 | tee ci-logs/known-bugs.log
+    # KNOWN_BUGS_LIMIT (e.g. 40m) caps this informational run. The limit sits on wdio ITSELF: a `timeout` around this whole
+    # script only stops bash and leaves wdio driving the phone while the next step starts (found 7 Dec 2026).
+    limit=(); [ -n "${KNOWN_BUGS_LIMIT:-}" ] && limit=(timeout -k 60s "$KNOWN_BUGS_LIMIT")
+    ${limit[@]+"${limit[@]}"} ./node_modules/.bin/wdio run ./wdio.conf.js "${exclude_args[@]}" --mochaOpts.grep "KNOWN BUG" 2>&1 | tee ci-logs/known-bugs.log
     status=${PIPESTATUS[0]}
+    [ "$status" = 124 ] && echo "[ci] known-bugs run stopped at its ${KNOWN_BUGS_LIMIT} limit (informational only)"
+    pkill -f "wdio run" 2>/dev/null || true
     ;;
   *) echo "unknown suite: $SUITE" >&2; exit 2 ;;
 esac

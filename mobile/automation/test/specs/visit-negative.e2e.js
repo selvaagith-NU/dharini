@@ -71,8 +71,14 @@ describe('Visit - barcode rules and leaving early (negative)', () => {
     const run = runId();
     const taken = await existingBarcode();
     const site = await toBarcodeScreen(`NEG-${run}`);
-    await VisitFlow.generateBarcodes([taken]);
-    const refused = await refusalShown(8000);
+    // If the app refuses the taken barcode it does not fill the section - generateBarcodes then throws "did not fill".
+    // That IS the refusal this test looks for, not a test error (7 Dec 2026, local run on the CI screen size).
+    const filled = await VisitFlow.generateBarcodes([taken]).then(() => true, (e) => {
+      if (/did not fill/.test(e.message)) return false;
+      throw e;
+    });
+    const refused = (await refusalShown(8000)) || !filled;
+    if (!filled) console.log(`[generate-existing] the app did not fill barcodes for the taken "${taken}" (refused)`);
     await browser.saveScreenshot('./screenshots/generate-existing-barcode.png');
     if (!refused) {
       // if the app did not object at Generate, it must at least not save it

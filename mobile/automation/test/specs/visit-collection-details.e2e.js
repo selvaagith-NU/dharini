@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { normalScreen } from '../support/device-health.mjs';
 import { loginAs } from '../flows/login.flow.js';
 import { resetApp } from '../support/app.js';
 import { byDesc } from '../support/ui.js';
@@ -21,7 +22,7 @@ function phoneScreen(on) {
   const serial = process.env.ANDROID_SERIAL || 'emulator-5554';
   const adb = (...a) => execFileSync('adb', ['-s', serial, 'shell', 'wm', ...a]);
   if (on) { adb('size', '720x1600'); adb('density', '320'); }
-  else { adb('size', 'reset'); adb('density', 'reset'); }
+  else normalScreen((...a) => execFileSync('adb', ['-s', serial, 'shell', ...a])); // back to the run's normal screen (CI: 720x1600)
 }
 
 async function dismissResume() {

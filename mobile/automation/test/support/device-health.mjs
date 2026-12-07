@@ -17,6 +17,16 @@ const adb = (...a) => execFileSync('adb', ['-s', serial, ...a], { encoding: 'utf
 const shell = (...a) => adb('shell', ...a);
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
+// The phone's NORMAL screen. Locally: the emulator's own size (reset). On CI, scripts/ci-run-e2e.sh sets
+// NORMAL_WM_SIZE=720x1600 / NORMAL_WM_DENSITY=280 (same 411 dp layout as a pixel_6, half the drawing work). A plain
+// `wm size reset` here undid that before every spec (found 7 Dec 2026 while preparing the run after #9).
+export function normalScreen(sh = shell) {
+  const size = process.env.NORMAL_WM_SIZE;
+  const density = process.env.NORMAL_WM_DENSITY;
+  sh('wm', 'size', size || 'reset');
+  sh('wm', 'density', density || 'reset');
+}
+
 function load() {
   try { return parseFloat(shell('cat', '/proc/loadavg').split(' ')[0]); } catch { return 99; }
 }
@@ -79,7 +89,7 @@ export function checkDevice({ maxWaitMs = 240000 } = {}) {
   }
   // 2. known state
   try { shell('cmd', 'connectivity', 'airplane-mode', 'disable'); } catch { /* ignore */ }
-  try { shell('wm', 'size', 'reset'); shell('wm', 'density', 'reset'); } catch { /* ignore */ }
+  try { normalScreen(); } catch { /* ignore */ }
   try { shell('input', 'keyevent', '164'); } catch { /* mute */ }
   // location ON and the app allowed to use it (an interrupted FC-1 test
   // could have left it off / revoked)

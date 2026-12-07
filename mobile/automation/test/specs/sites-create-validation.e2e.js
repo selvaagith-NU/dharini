@@ -160,13 +160,15 @@ describe('Create Site - validation and edge cases', () => {
     await CreateSitePage.fillRequired({ name: unique('Phone11') });
     await CreateSitePage.setPhone('98765432101');
     await CreateSitePage.submit();
-    // Either the field refuses the 11th digit (then the site saves with 10)
-    // or the form shows the error. Saving 11 digits would be the bug.
-    if (await CreateSitePage.title.isDisplayed().catch(() => false)) {
-      await expectMessage('Enter a valid 10-digit phone number');
-    } else {
-      throw new Error('An 11-digit phone number was accepted - check if the field limits input to 10 digits');
+    // The app must refuse 11 digits with its message. Saving would be the bug. Decide by what the app DID (moved to
+    // the Sites list = saved), not by an instant title check: on CI (run #9, 3 Dec) the title check said "not on the
+    // form" while the form was still there showing "Please fill all the required fields" - a fill problem, not a phone result.
+    const saved = await browser.waitUntil(async () => SitesPage.heading.isDisplayed().catch(() => false), { timeout: 6000, interval: 500 }).then(() => true, () => false);
+    if (saved) throw new Error('An 11-digit phone number was accepted - check if the field limits input to 10 digits');
+    if (await CreateSitePage.message('Please fill all the required fields').isExisting().catch(() => false)) {
+      throw new Error('TEST SETUP: a required field did not get filled ("Please fill all the required fields") - the phone rule was not reached');
     }
+    await expectMessage('Enter a valid 10-digit phone number');
   });
 
   it('duration 0 months is blocked: "Enter the duration in whole months, at least 1"', async () => {

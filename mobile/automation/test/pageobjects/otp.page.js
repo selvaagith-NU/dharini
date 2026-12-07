@@ -57,8 +57,9 @@ class OtpPage {
     if (!/^\d+$/.test(String(code))) {
       throw new Error('The code must contain digits only');
     }
-    const firstBox = (await $$(BOX_SELECTOR))[0];
-    if (!firstBox) throw new Error('Could not find the code boxes');
+    const all = await $$(BOX_SELECTOR); // count first: indexing an empty result throws "Index out of bounds!"
+    if (!all.length) throw new Error('Could not find the code boxes');
+    const firstBox = all[0];
     await firstBox.click();
 
     // Pressing a key before the keyboard is up loses it (the first digit went
@@ -92,8 +93,12 @@ class OtpPage {
   async enterCodeAndSubmit(code) {
     await this.enterCode(code);
 
+    // 10 s, not 4: on a slow emulator (CI, or a busy Mac) the app needs longer to submit by itself. With 4 s the test
+    // decided "not submitted", read the half-gone boxes as "" and typed again into a screen that had already moved on
+    // (7 Dec 2026: "Index out of bounds" in the login of every spec).
+    const onCodeScreen = async () => (await this.heading.isDisplayed().catch(() => false)) && (await $$(BOX_SELECTOR)).length > 0;
     const autoSubmitted = await browser
-      .waitUntil(async () => !(await this.heading.isDisplayed()), { timeout: 4000, interval: 250 })
+      .waitUntil(async () => !(await onCodeScreen()), { timeout: 10000, interval: 250 })
       .then(
         () => true,
         () => false
@@ -103,18 +108,21 @@ class OtpPage {
       // Still on the code screen. A digit can be lost if the emulator is
       // slow; like a person would, clear the boxes and type the code once more.
       let typed = await this.readCode();
+      // the screen may have moved on while the boxes were read: then the code WAS accepted - nothing to retype
+      if (!(await onCodeScreen())) return;
       if (typed !== String(code)) {
         console.log(`[otp] boxes contain "${typed}" - retyping the code once`);
         await this.clearCode();
         await this.enterCode(code);
         const resubmitted = await browser
-          .waitUntil(async () => !(await this.heading.isDisplayed()), { timeout: 4000, interval: 250 })
+          .waitUntil(async () => !(await onCodeScreen()), { timeout: 10000, interval: 250 })
           .then(
             () => true,
             () => false
           );
         if (resubmitted) return;
         typed = await this.readCode();
+        if (!(await onCodeScreen())) return;
       }
       if (typed !== String(code)) {
         throw new Error(`The code was not typed correctly: expected "${code}" but the boxes contain "${typed}"`);
