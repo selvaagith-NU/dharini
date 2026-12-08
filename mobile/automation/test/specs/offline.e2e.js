@@ -90,8 +90,14 @@ describe('Offline - work without internet, sync when back online', () => {
 
   it('Create Site offline: saved on the phone, NOT on the server; after reconnecting it reaches the server', async () => {
     const name = uniqueName('Offline site');
+    // With ZERO sites the offline Sites tab shows only "No data available" - no header, no Create Site button
+    // (run #15 shard 5: brand-new CI database, this spec ran before any site existed). Make sure one site exists
+    // and the list has loaded BEFORE going offline, so the test does not depend on which specs ran first.
+    await createSite({ name: uniqueName('Offline list seed') });
     await HomePage.sitesTab.click();
     await expect(SitesPage.heading).toBeDisplayed({ wait: 20000 });
+    await browser.waitUntil(async () => !(await byDesc('No data available').isExisting()), { timeout: 30000, interval: 1000 })
+      .catch(() => console.log('[offline] Sites list still empty after 30 s - continuing'));
     await goOffline();
     await waitForOfflineBanner();
     await SitesPage.createSiteButton.click();

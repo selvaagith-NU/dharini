@@ -121,7 +121,7 @@ jobs:
   # ------------------------------------------------------------ shard planning
   # The nightly regression is split into SHARDS that run at the same time, each on its own runner, emulator and
   # test backend (one long job hit GitHub's 6-hour limit on 2 Dec). Smoke and PR runs stay a single job.
-  #   regression -> shards 1..4 (a quarter of the specs each) + "isolated" (specs that restart the backend or
+  #   regression -> shards 1..6 (a sixth of the specs each; one shard slowed down after ~1.5 h on 3 Dec) + "isolated" (specs that restart the backend or
   #                 move the clock, then the informational known-bug run)
   #   anything else -> shard 0 = the whole suite in one job, as before
   plan:
@@ -138,7 +138,7 @@ jobs:
       - id: p
         run: |
           SUITE="${{ (github.event_name == 'pull_request' || github.event_name == 'release') && 'smoke' || (github.event_name == 'schedule' && 'regression' || inputs.suite) }}"
-          if [ "$SUITE" = "regression" ]; then echo 'shards=["1","2","3","4","isolated"]' >> "$GITHUB_OUTPUT"
+          if [ "$SUITE" = "regression" ]; then echo 'shards=["1","2","3","4","5","6","isolated"]' >> "$GITHUB_OUTPUT"
           else echo 'shards=["0"]' >> "$GITHUB_OUTPUT"; fi
 
   # ------------------------------------------------------- phone (Appium) tests
@@ -217,12 +217,18 @@ jobs:
           api-level: 34
           arch: x86_64
           target: google_apis
-          ram-size: 4096M
+          # a normal modern phone screen (1080x2400, like the local test emulator). Without a profile the action builds a
+          # tiny default device and long forms (Update Site, Submit Visit...) cannot be scrolled to: 4 of 5 failures on 3 Dec.
+          profile: pixel_6
+          # the emulator draws in software on a CI machine: give it 4 cores and 6 GB so the phone's UI thread is not starved
+          # (run #7, 3 Dec: Appium timed out waiting for the root AccessibilityNodeInfo and UiAutomator2 crashed)
+          cores: 4
+          ram-size: 6144M
           disk-size: 6000M
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
           working-directory: mobile/automation
-          script: bash scripts/ci-run-e2e.sh "$( [ "$SHARD" = 0 ] && echo "$SUITE" || echo "regression:$SHARD/4" )"
+          script: bash scripts/ci-run-e2e.sh "$( [ "$SHARD" = 0 ] && echo "$SUITE" || echo "regression:$SHARD/6" )"
 
       # Nightly only: the specs that restart the backend or move the clock,
       # one by one, and the informational known-bug run.
@@ -234,12 +240,18 @@ jobs:
           api-level: 34
           arch: x86_64
           target: google_apis
-          ram-size: 4096M
+          # a normal modern phone screen (1080x2400, like the local test emulator). Without a profile the action builds a
+          # tiny default device and long forms (Update Site, Submit Visit...) cannot be scrolled to: 4 of 5 failures on 3 Dec.
+          profile: pixel_6
+          # the emulator draws in software on a CI machine: give it 4 cores and 6 GB so the phone's UI thread is not starved
+          # (run #7, 3 Dec: Appium timed out waiting for the root AccessibilityNodeInfo and UiAutomator2 crashed)
+          cores: 4
+          ram-size: 6144M
           disk-size: 6000M
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
           working-directory: mobile/automation
-          script: bash scripts/ci-run-e2e.sh isolated; bash scripts/ci-run-e2e.sh known-bugs
+          script: KNOWN_BUGS_LIMIT=40m bash scripts/ci-run-e2e.sh known-bugs; bash scripts/ci-run-e2e.sh isolated
 
       - name: Which phone known bugs are fixed? (run summary, nightly)
         if: always() && env.SHARD == 'isolated'

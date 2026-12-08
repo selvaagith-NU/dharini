@@ -55,6 +55,13 @@ export const config = {
       // / bad line / late sync) while only polling the SERVER; with the old
       // 240 s the Appium session was closed mid-wait (FC-6a, 1 Dec).
       'appium:newCommandTimeout': 900,
+      // A slow CI emulator (software graphics) needs longer to start the phone driver, and its UI is rarely idle:
+      // do not wait for the "idle" state before every command (a source of "timed out waiting for the root AccessibilityNodeInfo").
+      'appium:uiautomator2ServerLaunchTimeout': 180000,
+      'appium:uiautomator2ServerInstallTimeout': 180000,
+      'appium:adbExecTimeout': 90000,
+      'appium:androidInstallTimeout': 240000,
+      'appium:settings[waitForIdleTimeout]': 0,
     },
   ],
 
@@ -72,6 +79,10 @@ export const config = {
   logLevel: 'warn',
   waitforTimeout: 15000, // how long $() waits for an element to appear
   connectionRetryCount: 2,
+  // On CI only: a spec file that fails is run once more with a FRESH session (a driver crash on a slow emulator
+  // must not fail every later test). Locally nothing is retried, so a real failure is never hidden.
+  specFileRetries: process.env.CI ? 1 : 0,
+  specFileRetriesDelay: 70, // seconds: longer than the login limiter's one-minute window
 
   // Before the run, in the isolated test database only:
   // 1. delete test sites ("Auto ...") older than KEEP_HOURS (default 6) with

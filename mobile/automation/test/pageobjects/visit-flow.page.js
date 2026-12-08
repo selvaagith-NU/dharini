@@ -20,7 +20,8 @@ async function tap(desc, { startsWith = false, timeout = 15000 } = {}) {
     ? `android=new UiSelector().descriptionStartsWith("${desc}").clickable(true)`
     : `//*[@content-desc="${desc}"]`;
   let el;
-  await browser.waitUntil(async () => (el = (await $$(sel))[0]) !== undefined, {
+  // check the COUNT first: indexing an empty result throws "Index out of bounds!" instead of waiting (run #9, 3 Dec)
+  await browser.waitUntil(async () => { const all = await $$(sel); if (all.length === 0) return false; el = all[0]; return true; }, {
     timeout,
     timeoutMsg: `"${desc}" did not appear`,
   });
@@ -199,7 +200,18 @@ class VisitFlowPage {
     await search.addValue(siteName);
     await closeKeyboard();
     await browser.pause(2000);
-    await tap(siteName, { startsWith: true });
+    // On the slower CI emulator the Nearby Sites list can still be LOADING (spinner) here (run #9, 3 Dec: card never
+    // appeared within 15 s). Wait longer; if it is still missing, type the search again so the filter runs on the loaded list.
+    const card = `android=new UiSelector().descriptionStartsWith("${siteName}").clickable(true)`;
+    const appeared = await browser.waitUntil(async () => (await $$(card)).length > 0, { timeout: 30000, interval: 1000 }).then(() => true, () => false);
+    if (!appeared) {
+      console.log(`[select-site] "${siteName}" not listed after 30 s - typing the search again`);
+      await search.click();
+      await search.clearValue();
+      await search.addValue(siteName);
+      await closeKeyboard();
+    }
+    await tap(siteName, { startsWith: true, timeout: 30000 });
     await tap('Select Existing Site');
     await byDesc('Add Visit Details').waitForExist({ timeout: 20000 });
   }

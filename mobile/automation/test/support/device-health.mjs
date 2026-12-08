@@ -17,6 +17,16 @@ const adb = (...a) => execFileSync('adb', ['-s', serial, ...a], { encoding: 'utf
 const shell = (...a) => adb('shell', ...a);
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
+// The phone's NORMAL screen. Locally: the emulator's own size (reset). On CI, scripts/ci-run-e2e.sh sets
+// NORMAL_WM_SIZE=720x1600 / NORMAL_WM_DENSITY=280 (same 411 dp layout as a pixel_6, half the drawing work). A plain
+// `wm size reset` here undid that before every spec (found 7 Dec 2026 while preparing the run after #9).
+export function normalScreen(sh = shell) {
+  const size = process.env.NORMAL_WM_SIZE;
+  const density = process.env.NORMAL_WM_DENSITY;
+  sh('wm', 'size', size || 'reset');
+  sh('wm', 'density', density || 'reset');
+}
+
 function load() {
   try { return parseFloat(shell('cat', '/proc/loadavg').split(' ')[0]); } catch { return 99; }
 }
@@ -40,20 +50,72 @@ function tapWait() {
   return false;
 }
 
-export function checkDevice({ maxWaitMs = 240000 } = {}) {
-  const start = Date.now();
-  const log = (s) => console.log(`[device] ${s}`);
-  // 1. booted
+// Android's own services (package manager, window manager, input...). On 3 Dec 2026 (CI run #9) the emulator
+// lost ALL of them ("cmd: Can't find service: package") and never came back: every later spec failed in seconds.
+// `service check` answers "Service X: found" / "not found" without needing those services itself.
+function systemServicesAlive() {
+  try {
+    return ['package', 'window', 'input'].every((s) => { const r = shell('service', 'check', s); return /: found/.test(r) && !/not found/.test(r); });
+  } catch { return false; }
+}
+
+function waitForBoot(start, maxWaitMs, log) {
   while (Date.now() - start < maxWaitMs) {
     let booted = '';
     try { booted = shell('getprop', 'sys.boot_completed'); } catch { /* adb not ready */ }
-    if (booted === '1') break;
+    if (booted === '1') return true;
     log('waiting for Android to finish booting…');
     sleep(5000);
   }
+  return false;
+}
+
+// "… isn't responding" / "… keeps stopping" dialogs are hidden altogether (Settings.Global.HIDE_ERROR_DIALOGS): the
+// hung app just carries on. Run #15 (7 Dec 2026): the HOME SCREEN app (com.google.android.apps.nexuslauncher) hung right
+// after boot (load 19-25) and its ANR dialog stayed for the WHOLE hour in shards 2, 3 and 6 - "Wait" closed it, the
+// launcher was still hung, and a new dialog came 5 s later (logcat). Every spec failed on a covered Login screen.
+function hideErrorDialogs() {
+  try { shell('settings', 'put', 'global', 'hide_error_dialogs', '1'); } catch { /* ignore */ }
+}
+
+// The app named in "Application Not Responding: <package>" (null if none). Force-stopping it ends the hang; Android
+// restarts the launcher by itself.
+function anrPackage() {
+  try {
+    const m = shell('dumpsys', 'window').match(/mCurrentFocus=.*Application Not Responding: ([\w.]+)/);
+    return m ? m[1] : null;
+  } catch { return null; }
+}
+
+function rebootEmulator(log, why) {
+  log(`${why} - rebooting the emulator`);
+  try { execFileSync('adb', ['-s', serial, 'reboot'], { timeout: 30000 }); } catch { /* adb may already be half dead */ }
+  sleep(25000);
+  try { execFileSync('adb', ['-s', serial, 'wait-for-device'], { timeout: 180000 }); } catch { /* checked below */ }
+  if (!waitForBoot(Date.now(), 240000, log) || !systemServicesAlive()) {
+    throw new Error('EMULATOR DEAD: Android did not come back healthy after a reboot');
+  }
+  hideErrorDialogs();
+  normalScreenSafe();
+  sleep(30000); // the first minute after a boot is slow
+  log('emulator rebooted and healthy again');
+}
+
+function normalScreenSafe() {
+  try { normalScreen(); } catch { /* ignore */ }
+}
+
+export function checkDevice({ maxWaitMs = 600000 } = {}) {
+  const start = Date.now();
+  const log = (s) => console.log(`[device] ${s}`);
+  // 1. booted
+  waitForBoot(start, maxWaitMs, log);
+  // 1b. Android's services alive? If not, ONE reboot (the only way back), so the spec starts on a healthy phone
+  if (!systemServicesAlive()) rebootEmulator(log, "Android's system services are gone (package / window / input)");
+  hideErrorDialogs();
   // 2. known state
   try { shell('cmd', 'connectivity', 'airplane-mode', 'disable'); } catch { /* ignore */ }
-  try { shell('wm', 'size', 'reset'); shell('wm', 'density', 'reset'); } catch { /* ignore */ }
+  normalScreenSafe();
   try { shell('input', 'keyevent', '164'); } catch { /* mute */ }
   // location ON and the app allowed to use it (an interrupted FC-1 test
   // could have left it off / revoked)
@@ -63,11 +125,24 @@ export function checkDevice({ maxWaitMs = 240000 } = {}) {
   }
   // 3. no "not responding" dialog, load settled
   let l = load();
+  let waitTaps = 0;
+  let rebooted = false;
   while (Date.now() - start < maxWaitMs) {
     if (anrDialogShown()) {
-      log(`"isn't responding" dialog on screen - tapping Wait (load ${l})`);
-      tapWait();
-      sleep(10000);
+      waitTaps += 1;
+      if (waitTaps <= 3) {
+        const pkg = anrPackage();
+        log(`"isn't responding" dialog (${pkg || '?'}) - closing it and force-stopping the hung app (load ${l}, try ${waitTaps} of 3)`);
+        tapWait();
+        if (pkg) { try { shell('am', 'force-stop', pkg); } catch { /* ignore */ } }
+        sleep(10000);
+      } else if (!rebooted) {
+        // "Wait" did not clear it (run #15: it never did) - a reboot is the only sure way back
+        rebooted = true;
+        rebootEmulator(log, `the "isn't responding" dialog is still there after 3 x Wait`);
+      } else {
+        break;
+      }
     } else if ((l = load()) > 8) {
       log(`emulator busy (load ${l}) - waiting`);
       sleep(15000);

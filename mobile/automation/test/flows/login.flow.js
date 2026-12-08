@@ -3,6 +3,7 @@ import OtpPage from '../pageobjects/otp.page.js';
 import ProjectSelectPage from '../pageobjects/project-select.page.js';
 import WelcomePage from '../pageobjects/welcome.page.js';
 import HomePage from '../pageobjects/home.page.js';
+import { APP_ID } from '../support/app.js';
 
 // Logs a user in by email and brings the app to the Home screen.
 //
@@ -22,7 +23,25 @@ import HomePage from '../pageobjects/home.page.js';
 export async function loginAs({ email, otp, projectCode }) {
   if (!email || !otp) throw new Error('loginAs needs an email and an otp');
 
-  await LoginPage.requestOtpWithEmail(email);
+  // The test backend allows only 10 login calls a minute (the server's rate limiter). A fast CI emulator logs in at the start of
+  // every spec and retries a failed spec at once, so it can hit the limit: the code screen then never appears. Wait out the
+  // one-minute window and ask again (up to 3 tries) instead of failing the whole spec.
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    // A failed earlier attempt (or a previous spec) can leave the app on another screen (code screen, error, blank): start the
+    // app again so the Login screen is really there before typing.
+    const onLogin = await LoginPage.emailTab.waitForDisplayed({ timeout: 8000 }).then(() => true, () => false);
+    if (!onLogin) {
+      console.log('[login] the Login screen is not showing - restarting the app');
+      await driver.terminateApp(APP_ID).catch(() => {});
+      await driver.activateApp(APP_ID);
+    }
+    await LoginPage.requestOtpWithEmail(email);
+    const shown = await OtpPage.heading.waitForDisplayed({ timeout: 12000 }).then(() => true, () => false);
+    if (shown) break;
+    if (attempt === 3) break; // the check below reports the failure with its usual message
+    console.log(`[login] the code screen did not appear (login limit?) - waiting 65 s, then asking again (try ${attempt + 1} of 3)`);
+    await browser.pause(65000);
+  }
   await expect(OtpPage.heading).toBeDisplayed();
   await OtpPage.enterCodeAndSubmit(otp);
 

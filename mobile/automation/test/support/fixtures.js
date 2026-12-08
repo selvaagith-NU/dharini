@@ -172,8 +172,14 @@ export async function existingBarcode(projectCode = 'E2E-001', email = 'e2e-coll
   const r = await call('GET', `/projects/${await projectId(projectCode)}/samples?page=1&limit=5`, { token: await apiToken(email) });
   const arr = Array.isArray(r) ? r : r.items ?? r.data ?? [];
   const b = arr.find((s) => s.barcode)?.barcode;
-  if (!b) throw new Error('No sample on the server yet - run a visit test first');
-  return b;
+  if (b) return b;
+  // Brand-new database (every CI run): no sample exists until some visit test has passed in the same shard, so
+  // visit-negative depended on test order. Make one through the API: a site, its first round submitted with one sample.
+  const site = await createSite({ name: uniqueName('Seed sample'), projectCode });
+  const round = (await siteVisits(site, email))[0];
+  if (!round) throw new Error('Could not seed a sample: the new site has no planned visit');
+  const [barcode] = await submitVisitAs(email, site, round, { barcodes: [`SEED${Date.now().toString(36).toUpperCase()}`] });
+  return barcode;
 }
 
 // The id of a sample type by name (e.g. "Air"), from the server's list of

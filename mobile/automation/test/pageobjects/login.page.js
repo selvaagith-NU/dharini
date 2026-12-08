@@ -57,10 +57,24 @@ class LoginPage {
 
   // Pick a tab and type into the field, WITHOUT asking for a code.
   async typeIdentifier(tab /* 'Email' | 'Phone' */, value) {
-    await (tab === 'Phone' ? this.phoneTab : this.emailTab).click();
-    await this.textInput.click();
-    await this.textInput.clearValue();
-    if (value !== '') await this.textInput.setValue(value);
+    // Right after the app starts, its own "am I logged in?" check (GET /users/profile -> 401) redraws the Login screen
+    // and WIPES what was typed. On the slow CI phone the test typed inside that window, tapped Send OTP on an empty
+    // field and the code screen never came (7 Dec 2026, run #15 shard 5: screenshot = Login with an empty Email field).
+    // So: check the field is not EMPTY after typing, and type again if it is. Only "empty" counts (blank, or just the
+    // grey placeholder): some tests type values the app changes on purpose (upper case, leading 0, 11 digits, spaces).
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await (tab === 'Phone' ? this.phoneTab : this.emailTab).click();
+      await this.textInput.click();
+      await this.textInput.clearValue();
+      if (value === '') break;
+      await this.textInput.setValue(value);
+      await browser.pause(800); // a redraw that wipes the field happens within this moment
+      const shown = String((await this.textInput.getText().catch(() => '')) || '').trim();
+      const placeholder = String((await this.textInput.getAttribute('hint').catch(() => '')) || '').trim();
+      if (shown !== '' && shown !== placeholder) break;
+      console.log(`[login] the ${tab} field shows "${shown}" instead of "${value}" - typing again (${attempt} of 3)`);
+      await browser.pause(1500);
+    }
     await closeKeyboard(); // the keyboard covers the Send OTP button
   }
 
