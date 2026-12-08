@@ -65,7 +65,7 @@ describe('Login - positive and edge cases', () => {
 
   // FINDING (low): today the app says "Enter a valid email" - it does not trim
   // spaces. Red until the team decides to trim (common for pasted emails).
-  it('email with spaces before/after (e.g. pasted) is accepted', async () => {
+  it('KNOWN BUG F16: email with spaces before/after (e.g. pasted) is accepted', async () => {
     await LoginPage.requestOtpWithEmail('  e2e-collector3@example.com  ');
     await expect(LoginPage.message(M.emailInvalid)).not.toBeExisting({ wait: 3000 });
     await expect(OtpPage.heading).toBeDisplayed({ wait: 15000 });
@@ -75,7 +75,7 @@ describe('Login - positive and edge cases', () => {
   // type 09000000001. That should log in the same user as 9000000001.
   // KNOWN BUG (found 2026-11-26): the server answers "User not found" - the
   // app sends the 0 and the server does not match it. Red until fixed.
-  it('phone with a leading 0 (09000000001) logs in the same user', async () => {
+  it('KNOWN BUG F15: phone with a leading 0 (09000000001) logs in the same user', async () => {
     await LoginPage.requestOtpWithPhone(`0${PHONE_USER}`);
     await expect(LoginPage.message(M.userNotFound)).not.toBeExisting({ wait: 5000 });
     await expect(OtpPage.heading).toBeDisplayed({ wait: 15000 });

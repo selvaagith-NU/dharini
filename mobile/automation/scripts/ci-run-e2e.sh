@@ -26,6 +26,11 @@ export NORMAL_WM_SIZE=720x1600 NORMAL_WM_DENSITY=280
 adb wait-for-device >/dev/null 2>&1 || true
 adb shell wm size 720x1600 >/dev/null 2>&1 || true
 adb shell wm density 280 >/dev/null 2>&1 || true
+# Hide "… isn't responding" dialogs (run #15: a System UI ANR right after boot covered the app for the whole hour in
+# shards 2, 3 and 6 - "Wait" never cleared it). The test DB is brand new, so the 152 MB "backup before clean" that
+# wdio's onPrepare writes is pointless here - and it ran exactly when the fresh emulator was most fragile (load 19-25).
+adb shell settings put global hide_error_dialogs 1 >/dev/null 2>&1 || true
+export CLEAN=0
 echo "screen: $(adb shell wm size 2>/dev/null | tr '\r\n' '  ') $(adb shell wm density 2>/dev/null | tr '\r\n' '  ')"
 # the phone's own log after the run (why did the driver crash?), whatever the result
 trap 'adb logcat -d -t 40000 > ci-logs/logcat.txt 2>&1 || true; adb shell dumpsys window 2>/dev/null | grep -iE "mCurrentFocus|mFocusedApp" > ci-logs/window-focus.txt || true' EXIT
